@@ -180,8 +180,11 @@ class _ViewInstrumentMatch:
 
         aggregation = self._attributes_aggregation.get(aggr_key)
         if aggregation is None:
+            # Hold the lock until the measurement is aggregated so that collect()
+            # cannot export the new, still empty, aggregation.
             with self._lock:
-                aggregation = self._get_or_create_aggregation(aggr_key, attributes)
+                self._get_or_create_aggregation(aggr_key, attributes).aggregate(measurement, should_sample_exemplar)
+            return
 
         aggregation.aggregate(measurement, should_sample_exemplar)
 

@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from time import time_ns
+from threading import Event, Thread
+from time import sleep, time_ns
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
 
@@ -376,6 +377,37 @@ class Test_ViewInstrumentMatch(TestCase):  # pylint: disable=invalid-name
 
         self.assertEqual(number_data_point.attributes, {"c": "d"})
         self.assertEqual(number_data_point.value, 0)
+
+    def test_collect_waits_for_first_measurement_of_new_series(self):
+        instrument = _Histogram("hist", Mock(), Mock(), description="", unit="")
+        view_instrument_match = _ViewInstrumentMatch(
+            view=View(instrument_name="hist", aggregation=DefaultAggregation()),
+            instrument=instrument,
+            instrument_class_aggregation=MagicMock(**{"__getitem__.return_value": DefaultAggregation()}),
+        )
+        aggregating = Event()
+        original_aggregate = _ExplicitBucketHistogramAggregation.aggregate
+
+        def slow_aggregate(aggregation, *args, **kwargs):
+            aggregating.set()
+            sleep(0.2)
+            return original_aggregate(aggregation, *args, **kwargs)
+
+        measurement = Measurement(
+            value=5,
+            time_unix_nano=time_ns(),
+            instrument=instrument,
+            context=Context(),
+            attributes={"a": "b"},
+        )
+        with patch.object(_ExplicitBucketHistogramAggregation, "aggregate", slow_aggregate):
+            thread = Thread(target=view_instrument_match.consume_measurement, args=(measurement,))
+            thread.start()
+            self.assertTrue(aggregating.wait(5))
+            data_points = view_instrument_match.collect(AggregationTemporality.CUMULATIVE, time_ns())
+            thread.join()
+
+        self.assertEqual([data_point.count for data_point in data_points or []], [1])
 
     def test_consume_measurement_attributes_are_copied(self):
         """Mutating the attributes dict after recording must not affect stored data points."""
