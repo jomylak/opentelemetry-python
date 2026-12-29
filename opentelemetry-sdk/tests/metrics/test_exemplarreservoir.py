@@ -168,6 +168,28 @@ class TestAlignedHistogramBucketExemplarReservoir(TestCase):
         self.assertEqual(exemplars[1].value, 8)
         self.assertEqual(exemplars[2].value, 15)
 
+    def test_untraced_measurement_replaces_trace_context(self):
+        reservoir = AlignedHistogramBucketExemplarReservoir([0, 5, 10, 25])
+        span_context = SpanContext(
+            trace_id=self.TRACE_ID,
+            span_id=self.SPAN_ID,
+            is_remote=False,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED),
+            trace_state={},
+        )
+        ctx = trace.set_span_in_context(trace.NonRecordingSpan(span_context))
+
+        # Both measurements fall in the same bucket, the second replaces the first.
+        reservoir.offer(7, time_ns(), {}, ctx)
+        reservoir.offer(8, time_ns(), {}, Context())
+
+        exemplars = reservoir.collect({})
+
+        self.assertEqual(len(exemplars), 1)
+        self.assertEqual(exemplars[0].value, 8)
+        self.assertIsNone(exemplars[0].trace_id)
+        self.assertIsNone(exemplars[0].span_id)
+
 
 class TestExemplarReservoirFactory(TestCase):
     def test_sum_aggregation(self):
