@@ -551,6 +551,34 @@ class TestOTLPMetricExporter(TestCase):
         self.assertEqual(metric_names, {"sum_int_0", "sum_int_1"})
 
     @mocketize
+    def test_export_max_export_batch_size_zero_sends_unsplit_request(self):
+        Entry.single_register(Entry.POST, _TEST_ENDPOINT, status=200)
+
+        metrics_data = self._create_metrics_data_multiple_data_points(2)
+        exporter = OTLPMetricExporter(endpoint=_TEST_ENDPOINT, max_export_batch_size=0)
+        transport = exporter._client._transport
+
+        with patch.object(transport, "request", wraps=transport.request) as mock_request:
+            result = exporter.export(metrics_data)
+
+        self.assertEqual(result, MetricExportResult.SUCCESS)
+        self.assertEqual(mock_request.call_count, 1)
+
+        request = _decode_body(mock_request.call_args.kwargs["data"])
+        metrics = request.resource_metrics[0].scope_metrics[0].metrics
+        self.assertEqual({metric.name for metric in metrics}, {"sum_int_0", "sum_int_1"})
+
+    def test_split_metrics_data_falsy_batch_size_yields_original_request(self):
+        request = ExportMetricsServiceRequest(resource_metrics=[pb2.ResourceMetrics()])
+
+        for max_export_batch_size in (None, 0):
+            with self.subTest(max_export_batch_size=max_export_batch_size):
+                self.assertEqual(
+                    list(_split_metrics_data(request, max_export_batch_size)),
+                    [request],
+                )
+
+    @mocketize
     def test_export_max_export_batch_size_multiple_batches_integration(self):
         Entry.register(
             Entry.POST,
